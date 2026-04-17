@@ -1,25 +1,337 @@
-import Link from "next/link";
+"use client";
 
-const liveSignals = [
-  { label: "Debit", value: "132 WPM", tone: "good" },
-  { label: "Silences", value: "2 longs", tone: "warn" },
-  { label: "Regard camera", value: "74%", tone: "warn" },
-  { label: "Fillers", value: "6 detectes", tone: "bad" },
-];
+import Image from "next/image";
+import Link from "next/link";
+import { useEffect, useRef, useState } from "react";
+
+type CaptureStatus =
+  | "idle"
+  | "requesting-permission"
+  | "ready"
+  | "recording"
+  | "recorded"
+  | "error";
+
+type SignalTone = "good" | "warn" | "bad";
+
+type LiveSignal = {
+  label: string;
+  value: string;
+  tone: SignalTone;
+};
+
+type UploadStatus = "idle" | "uploading" | "uploaded" | "error";
+
+type UploadResult = {
+  sessionId: string;
+  fileName: string;
+  fileSize: number;
+  mimeType: string;
+  storedAt: string;
+};
 
 const strengths = [
-  "Voix nette et plutot rassurante",
-  "Structure percue comme claire",
-  "Bonne stabilite sur le debut de prise de parole",
+  "Voix plutot claire",
+  "Structure globale lisible",
+  "Bonne tenue au debut de la prise de parole",
 ];
 
 const improvements = [
-  "Recentrer le regard plus souvent vers la camera",
-  "Ralentir legerement sur les phrases importantes",
-  "Remplacer les fillers par de vraies micro-pauses",
+  "Recentrer le regard plus souvent",
+  "Ralentir sur les phrases importantes",
+  "Remplacer les fillers par de courtes pauses",
 ];
 
+function getSupportedMimeType() {
+  if (typeof window === "undefined" || typeof MediaRecorder === "undefined") {
+    return "";
+  }
+
+  const candidates = [
+    "video/webm;codecs=vp9,opus",
+    "video/webm;codecs=vp8,opus",
+    "video/webm",
+  ];
+
+  return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
+}
+
 export default function CoachPage() {
+  const previewRef = useRef<HTMLVideoElement | null>(null);
+  const playbackRef = useRef<HTMLVideoElement | null>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+  const timerRef = useRef<number | null>(null);
+  const objectUrlRef = useRef<string | null>(null);
+
+  const [status, setStatus] = useState<CaptureStatus>("idle");
+  const [errorMessage, setErrorMessage] = useState("");
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
+  const [recordedBlob, setRecordedBlob] = useState<Blob | null>(null);
+  const [recordedUrl, setRecordedUrl] = useState("");
+  const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
+  const [uploadError, setUploadError] = useState("");
+  const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
+
+  useEffect(() => {
+    return () => {
+      stopTimer();
+      stopTracks();
+      if (objectUrlRef.current) {
+        URL.revokeObjectURL(objectUrlRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!previewRef.current) {
+      return;
+    }
+
+    previewRef.current.srcObject = streamRef.current;
+  }, [status]);
+
+  useEffect(() => {
+    if (playbackRef.current && recordedUrl) {
+      playbackRef.current.src = recordedUrl;
+    }
+  }, [recordedUrl]);
+
+  function stopTimer() {
+    if (timerRef.current !== null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }
+
+  function stopTracks() {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+  }
+
+  async function setupMedia() {
+    setErrorMessage("");
+    setStatus("requesting-permission");
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: true,
+        video: {
+          facingMode: "user",
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
+      });
+
+      stopTracks();
+      streamRef.current = stream;
+
+      if (previewRef.current) {
+        previewRef.current.srcObject = stream;
+      }
+
+      setStatus("ready");
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Impossible d'acceder a la camera ou au micro.";
+
+      setErrorMessage(message);
+      setStatus("error");
+    }
+  }
+
+  function startRecording() {
+    if (!streamRef.current) {
+      void setupMedia();
+      return;
+    }
+
+    const mimeType = getSupportedMimeType();
+
+    try {
+      chunksRef.current = [];
+
+      const recorder = mimeType
+        ? new MediaRecorder(streamRef.current, { mimeType })
+        : new MediaRecorder(streamRef.current);
+
+      recorderRef.current = recorder;
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) {
+          chunksRef.current.push(event.data);
+        }
+      };
+
+      recorder.onstop = () => {
+        const blob = new Blob(chunksRef.current, {
+          type: mimeType || "video/webm",
+        });
+
+        if (objectUrlRef.current) {
+          URL.revokeObjectURL(objectUrlRef.current);
+        }
+
+        const url = URL.createObjectURL(blob);
+        objectUrlRef.current = url;
+
+        setRecordedBlob(blob);
+        setRecordedUrl(url);
+        setStatus("recorded");
+        stopTimer();
+      };
+
+      recorder.start(250);
+      setRecordedBlob(null);
+      setRecordedUrl("");
+      setUploadStatus("idle");
+      setUploadError("");
+      setUploadResult(null);
+      setElapsedSeconds(0);
+      setStatus("recording");
+
+      timerRef.current = window.setInterval(() => {
+        setElapsedSeconds((current) => current + 1);
+      }, 1000);
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "L'enregistrement n'a pas pu demarrer.";
+
+      setErrorMessage(message);
+      setStatus("error");
+    }
+  }
+
+  function stopRecording() {
+    if (recorderRef.current && recorderRef.current.state !== "inactive") {
+      recorderRef.current.stop();
+    }
+  }
+
+  function resetSession() {
+    stopRecording();
+    stopTimer();
+    setElapsedSeconds(0);
+    setRecordedBlob(null);
+
+    if (objectUrlRef.current) {
+      URL.revokeObjectURL(objectUrlRef.current);
+      objectUrlRef.current = null;
+    }
+
+    setRecordedUrl("");
+    setErrorMessage("");
+    setUploadStatus("idle");
+    setUploadError("");
+    setUploadResult(null);
+    setStatus(streamRef.current ? "ready" : "idle");
+  }
+
+  async function uploadRecording() {
+    if (!recordedBlob) {
+      return;
+    }
+
+    setUploadStatus("uploading");
+    setUploadError("");
+
+    try {
+      const extension = recordedBlob.type.includes("webm") ? "webm" : "bin";
+      const file = new File([recordedBlob], `coach-session.${extension}`, {
+        type: recordedBlob.type || "video/webm",
+      });
+
+      const formData = new FormData();
+      formData.append("media", file);
+
+      const response = await fetch("/api/uploads", {
+        method: "POST",
+        body: formData,
+      });
+
+      const result = (await response.json()) as UploadResult | { error: string };
+
+      if (!response.ok || "error" in result) {
+        throw new Error(
+          "error" in result ? result.error : "L'upload a echoue.",
+        );
+      }
+
+      setUploadResult(result);
+      setUploadStatus("uploaded");
+    } catch (error) {
+      setUploadStatus("error");
+      setUploadError(
+        error instanceof Error ? error.message : "L'upload a echoue.",
+      );
+    }
+  }
+
+  const liveSignals: LiveSignal[] = [
+    {
+      label: "Camera",
+      value:
+        status === "recording"
+          ? "Capture active"
+          : status === "recorded"
+            ? "Clip disponible"
+            : streamRef.current
+              ? "Autorisee"
+              : "En attente",
+      tone: status === "error" ? "bad" : streamRef.current ? "good" : "warn",
+    },
+    {
+      label: "Micro",
+      value: streamRef.current ? "Actif" : "Non teste",
+      tone: streamRef.current ? "good" : "warn",
+    },
+    {
+      label: "Timer",
+      value: `${elapsedSeconds}s`,
+      tone: status === "recording" ? "good" : "warn",
+    },
+    {
+      label: "Sortie",
+      value: recordedBlob ? `${Math.round(recordedBlob.size / 1024)} KB` : "Aucune",
+      tone: recordedBlob ? "good" : "warn",
+    },
+    {
+      label: "Upload",
+      value:
+        uploadStatus === "uploaded"
+          ? "Stocke"
+          : uploadStatus === "uploading"
+            ? "En cours"
+            : uploadStatus === "error"
+              ? "Erreur"
+              : "Pas encore envoye",
+      tone:
+        uploadStatus === "uploaded"
+          ? "good"
+          : uploadStatus === "error"
+            ? "bad"
+            : "warn",
+    },
+  ];
+
+  const statusLabel =
+    status === "idle"
+      ? "Pret a tester"
+      : status === "requesting-permission"
+        ? "Demande d'autorisation"
+        : status === "ready"
+          ? "Camera et micro prets"
+          : status === "recording"
+            ? "Enregistrement en cours"
+            : status === "recorded"
+              ? "Session enregistree"
+              : "Erreur";
+
   return (
     <main className="coach-shell">
       <section className="coach-header">
@@ -27,8 +339,8 @@ export default function CoachPage() {
           <p className="eyebrow">Mode entrainement</p>
           <h1>Session Grand Oral</h1>
           <p className="coach-subtitle">
-            Cette page simule notre future experience d&apos;entrainement live.
-            Pour l&apos;instant, les metrics sont mockees pour poser l&apos;UX.
+            Enregistre un passage, regarde le rendu, puis envoie-le au serveur
+            pour preparer l&apos;analyse.
           </p>
         </div>
         <Link className="button button-secondary" href="/">
@@ -39,30 +351,119 @@ export default function CoachPage() {
       <section className="coach-layout">
         <div className="coach-stage">
           <div className="stage-camera">
-            <div className="stage-video">
-              <div className="stage-face" />
+            <div className="stage-video stage-video-live">
+              {streamRef.current ? (
+                <video
+                  ref={previewRef}
+                  autoPlay
+                  muted
+                  playsInline
+                  className="video-feed"
+                />
+              ) : (
+                <div className="stage-placeholder">
+                  <Image
+                    src="/mascots/hibou.png"
+                    alt="Mascotte hibou SpeakBac"
+                    width={190}
+                    height={190}
+                    className="stage-owl"
+                    priority
+                  />
+                  <div className="mascot-bubble mascot-bubble-stage">
+                    <span className="mascot-face" aria-hidden="true">
+                      :)
+                    </span>
+                    <p>Autorise la camera et le micro pour lancer un premier essai.</p>
+                  </div>
+                </div>
+              )}
+
               <div className="stage-overlay">
-                <span className="record-pill">REC</span>
-                <span className="mono-text">00:42</span>
+                <span className={`record-pill ${status === "recording" ? "is-live" : ""}`}>
+              {status === "recording" ? "REC" : "PRET"}
+                </span>
+                <span className="mono-text">
+                  {String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:
+                  {String(elapsedSeconds % 60).padStart(2, "0")}
+                </span>
               </div>
             </div>
           </div>
 
           <div className="coach-actions">
-            <button className="button button-primary" type="button">
-              Demarrer l&apos;analyse
-            </button>
-            <button className="button button-secondary" type="button">
+            <button className="button button-secondary" type="button" onClick={() => void setupMedia()}>
               Tester camera et micro
             </button>
+
+            {status !== "recording" ? (
+              <button className="button button-primary" type="button" onClick={startRecording}>
+                Demarrer l&apos;enregistrement
+              </button>
+            ) : (
+              <button className="button button-primary" type="button" onClick={stopRecording}>
+                Arreter l&apos;enregistrement
+              </button>
+            )}
+
+            <button className="button button-secondary" type="button" onClick={resetSession}>
+              Reinitialiser
+            </button>
+
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => void uploadRecording()}
+              disabled={!recordedBlob || uploadStatus === "uploading"}
+            >
+              {uploadStatus === "uploading"
+                ? "Upload en cours..."
+                : "Envoyer au serveur local"}
+            </button>
           </div>
+
+          {errorMessage ? <p className="inline-error">{errorMessage}</p> : null}
+          {uploadError ? <p className="inline-error">{uploadError}</p> : null}
+
+          {recordedUrl ? (
+            <div className="panel">
+              <div className="panel-header">
+                <h2>Lecture locale</h2>
+                <span className="mono-text">video/webm</span>
+              </div>
+              <video ref={playbackRef} controls playsInline className="playback-video" />
+            </div>
+          ) : null}
+
+          {uploadResult ? (
+            <div className="panel">
+              <div className="panel-header">
+                <h2>Upload serveur</h2>
+                <span className="mono-text">ok</span>
+              </div>
+              <div className="upload-summary">
+                <p>
+                  <strong>Session:</strong> {uploadResult.sessionId}
+                </p>
+                <p>
+                  <strong>Fichier:</strong> {uploadResult.fileName}
+                </p>
+                <p>
+                  <strong>Taille:</strong> {Math.round(uploadResult.fileSize / 1024)} KB
+                </p>
+                <p>
+                  <strong>Chemin:</strong> {uploadResult.storedAt}
+                </p>
+              </div>
+            </div>
+          ) : null}
         </div>
 
         <aside className="coach-sidebar">
           <div className="panel">
             <div className="panel-header">
-              <h2>Metrics live</h2>
-              <span className="mono-text">simulation</span>
+              <h2>Etat de capture</h2>
+              <span className="mono-text">{statusLabel}</span>
             </div>
             <div className="live-list">
               {liveSignals.map((signal) => (
@@ -76,13 +477,25 @@ export default function CoachPage() {
 
           <div className="panel">
             <div className="panel-header">
-              <h2>Score final</h2>
-              <span className="blur-badge">Floute sans compte</span>
+              <h2>Retour attendu</h2>
             </div>
-            <div className="score-box">
-              <span className="score-label">Note estimee</span>
-              <strong className="score-value">14,8 / 20</strong>
+            <ul className="feedback-list">
+              <li>Si ton rythme reste stable</li>
+              <li>Si ton regard se decale trop</li>
+              <li>Si tu acceleres sous stress</li>
+              <li>Si ton passage est plus net</li>
+            </ul>
+          </div>
+
+          <div className="panel">
+            <div className="panel-header">
+              <h2>Ce qui arrive ensuite</h2>
             </div>
+            <ul className="feedback-list">
+              <li>Declencher la transcription STT</li>
+              <li>Afficher une analyse lisible a partir d&apos;un JSON</li>
+              <li>Rattacher chaque upload a une session d&apos;analyse</li>
+            </ul>
           </div>
         </aside>
       </section>
@@ -90,7 +503,7 @@ export default function CoachPage() {
       <section className="feedback-grid">
         <div className="panel">
           <div className="panel-header">
-            <h2>Points forts</h2>
+            <h2>Points qui rassurent</h2>
           </div>
           <ul className="feedback-list">
             {strengths.map((item) => (
@@ -101,7 +514,7 @@ export default function CoachPage() {
 
         <div className="panel">
           <div className="panel-header">
-            <h2>Axes d&apos;amelioration</h2>
+            <h2>Axes d&apos;amelioration premium</h2>
             <span className="premium-badge">Premium</span>
           </div>
           <ul className="feedback-list">

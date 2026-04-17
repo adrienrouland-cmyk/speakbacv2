@@ -1,3 +1,4 @@
+import Image from "next/image";
 import Link from "next/link";
 
 export default function Home() {
@@ -7,35 +8,53 @@ export default function Home() {
         <div className="hero-copy">
           <p className="eyebrow">Coach IA pour le Grand Oral</p>
           <h1>
-            Entraine ta voix, ton rythme et ton regard avant le bac.
+            Prepare ton Grand Oral avec un coach IA clair et rassurant.
           </h1>
           <p className="hero-text">
-            SpeakBac analyse tes prises de parole en audio et en video pour te
-            montrer ce que tu fais bien, ce que tu dois corriger et comment
-            progresser vite.
+            SpeakBac t&apos;aide a travailler ta prise de parole avec des retours
+            simples sur ta voix, ton rythme et ta presence video.
           </p>
           <div className="hero-actions">
             <Link className="button button-primary" href="/coach">
-              Lancer une session
+              Essayer une session
             </Link>
             <a className="button button-secondary" href="#how-it-works">
-              Voir le parcours
+              Comprendre comment ca marche
             </a>
           </div>
           <ul className="hero-points">
-            <li>Retour en moins de 3 minutes</li>
-            <li>Analyse voix + video</li>
-            <li>Concu pour les lyceens de terminale</li>
+            <li>Des retours clairs en moins de 3 minutes</li>
+            <li>Voix, rythme, regard et presence video</li>
+            <li>Une experience pensee pour le Grand Oral</li>
           </ul>
         </div>
 
         <div className="hero-panel">
-          <div className="hero-card camera-card">
-            <div className="camera-frame">
-              <div className="camera-avatar" />
+          <div className="hero-card mascot-card">
+            <div className="mascot-stage">
+              <div className="camera-device">
+                <span className="camera-lens" />
+              </div>
+              <div className="mascot-shot">
+                <div className="camera-rings" aria-hidden="true" />
+                <Image
+                  src="/mascots/hibou.png"
+                  alt="Mascotte hibou SpeakBac en train de se preparer au Grand Oral"
+                  width={240}
+                  height={240}
+                  className="hero-owl"
+                  priority
+                />
+              </div>
               <div className="camera-status">
                 <span className="status-dot" />
-                Enregistrement pret
+                Session d&apos;entrainement
+              </div>
+              <div className="mascot-bubble mascot-bubble-hero">
+                <span className="mascot-face" aria-hidden="true">
+                  :)
+                </span>
+                <p>On commence par un premier passage.</p>
               </div>
             </div>
             <div className="signal-grid">
@@ -52,8 +71,8 @@ export default function Home() {
                 <strong>Claire</strong>
               </div>
               <div className="signal signal-bad">
-                <span>Fillers</span>
-                <strong>7 detectes</strong>
+                <span>Tics de langage</span>
+                <strong>A surveiller</strong>
               </div>
             </div>
           </div>
@@ -62,47 +81,47 @@ export default function Home() {
 
       <section className="band">
         <div className="band-card">
-          <p className="metric-label">Time to value</p>
-          <strong>Diagnostic utile avant 3 minutes</strong>
+          <p className="metric-label">Rapide</p>
+          <strong>Une premiere analyse utile sans parcours compliqué</strong>
         </div>
         <div className="band-card">
-          <p className="metric-label">Signaux detectes</p>
-          <strong>WPM, silences, fillers, regard, stabilite</strong>
+          <p className="metric-label">Compréhensible</p>
+          <strong>Des feedbacks visuels simples, pas du jargon de coach</strong>
         </div>
         <div className="band-card">
-          <p className="metric-label">Monetisation</p>
-          <strong>Axes d&apos;amelioration avances et entrainement illimite</strong>
+          <p className="metric-label">Rassurant</p>
+          <strong>Un ton bienveillant pour progresser sans se sentir nul</strong>
         </div>
       </section>
 
       <section className="section-grid" id="how-it-works">
         <div className="section-heading">
           <p className="eyebrow">Comment ca marche</p>
-          <h2>Un parcours ultra simple pour arriver vite a la valeur.</h2>
+          <h2>Un parcours simple pour s&apos;entrainer sans friction.</h2>
         </div>
         <div className="steps">
           <article className="step-card">
             <span>01</span>
-            <h3>Tu te filmes</h3>
+            <h3>Tu lances ta session</h3>
             <p>
-              Tu lances ta camera et ton micro depuis le navigateur, sans setup
-              complexe.
+              Camera et micro s&apos;ouvrent directement dans le navigateur, sans
+              installation penible.
             </p>
           </article>
           <article className="step-card">
             <span>02</span>
-            <h3>On analyse</h3>
+            <h3>Tu t&apos;entraines pour de vrai</h3>
             <p>
-              SpeakBac detecte les signaux de voix, de rythme et les premiers
-              indicateurs visuels utiles.
+              Tu parles comme au bac et SpeakBac repere les signaux qui
+              comptent vraiment pour progresser.
             </p>
           </article>
           <article className="step-card">
             <span>03</span>
-            <h3>Tu progresses</h3>
+            <h3>Tu sais quoi corriger</h3>
             <p>
-              Tu recuperes des points forts, des points faibles et des axes
-              d&apos;amelioration actionnables.
+              Tu recuperes des retours concrets, faciles a comprendre et
+              actionnables pour la prochaine prise.
             </p>
           </article>
         </div>
@@ -111,20 +130,20 @@ export default function Home() {
       <section className="section-grid">
         <div className="section-heading">
           <p className="eyebrow">Ce qu&apos;on mesure</p>
-          <h2>Des signaux simples, concrets et compréhensibles.</h2>
+          <h2>Des signaux simples et faciles a comprendre.</h2>
         </div>
         <div className="feature-grid">
           <article className="feature-card">
             <h3>Voix et rythme</h3>
-            <p>Debit, pauses, stabilite, energie vocale et gestion des fillers.</p>
+            <p>Debit, pauses, stabilite et tics de langage quand tu acceleres ou stresses.</p>
           </article>
           <article className="feature-card">
             <h3>Contenu</h3>
-            <p>Repetitions, richesse lexicale et clarte globale du discours.</p>
+            <p>Repetitions, clarte du discours et impression generale de fluidite.</p>
           </article>
           <article className="feature-card">
             <h3>Presence video</h3>
-            <p>Regard vers la camera, presence dans le cadre et mouvements excessifs.</p>
+            <p>Regard, presence dans le cadre et petits signaux visuels qui rassurent le jury.</p>
           </article>
         </div>
       </section>
