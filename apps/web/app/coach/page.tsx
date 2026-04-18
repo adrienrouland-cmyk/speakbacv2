@@ -36,6 +36,7 @@ type AnalysisResult = {
   sessionId: string;
   score: number;
   summary: string;
+  transcript?: string;
   metrics: LiveSignal[];
   strengths: string[];
   improvements: string[];
@@ -299,6 +300,8 @@ export default function CoachPage() {
         },
         body: JSON.stringify({
           sessionId: uploadResult.sessionId,
+          fileName: uploadResult.fileName,
+          mimeType: uploadResult.mimeType,
         }),
       });
 
@@ -604,6 +607,16 @@ export default function CoachPage() {
             <span className="score-label">Session</span>
             <strong>{analysisResult.sessionId.slice(0, 8)}</strong>
           </div>
+        </section>
+      ) : null}
+
+      {analysisResult?.transcript ? (
+        <section className="panel transcript-panel">
+          <div className="panel-header">
+            <h2>Transcript Deepgram</h2>
+            <span className="mono-text">stt</span>
+          </div>
+          <p className="analysis-summary">{analysisResult.transcript}</p>
         </section>
       ) : null}
     </main>

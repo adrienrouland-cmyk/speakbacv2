@@ -6,15 +6,18 @@ SpeakBac aide les lyceens a preparer le Grand Oral du bac avec une analyse IA de
 
 1. Installer les dependances a la racine du repo:
    `npm install`
-2. Lancer l'application web:
+2. Creer un fichier `.env.local` a la racine du repo avec:
+   `DEEPGRAM_API_KEY=...`
+3. Lancer l'application web:
    `npm run dev:web`
-3. Ouvrir l'application:
+4. Ouvrir l'application:
    `http://localhost:3000`
-4. Tester la capture:
+5. Tester la capture:
    - ouvrir `/coach`
    - autoriser camera + micro
    - enregistrer un passage
    - envoyer le fichier au serveur local
+   - lancer l'analyse Deepgram
 
 Le media envoye est stocke localement dans `apps/web/uploads/coach-sessions/`.
 

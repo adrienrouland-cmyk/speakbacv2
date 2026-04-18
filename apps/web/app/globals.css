@@ -684,6 +684,10 @@ button:disabled {
   margin-top: 18px;
 }
 
+.transcript-panel {
+  margin-top: 18px;
+}
+
 .analysis-score-card {
   border: 1px solid var(--line);
   background: var(--surface);
