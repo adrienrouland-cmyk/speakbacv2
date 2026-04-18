@@ -13,6 +13,7 @@ type DeepgramWord = {
   word?: string;
   start?: number;
   end?: number;
+  punctuated_word?: string;
 };
 
 type DeepgramAlternative = {
@@ -31,11 +32,60 @@ type DeepgramResponse = {
   };
 };
 
+const FILLER_WORDS = new Set([
+  "uh",
+  "um",
+  "mhmm",
+  "mm-mm",
+  "uh-uh",
+  "uh-huh",
+  "nuh-uh",
+  "euh",
+  "bah",
+  "ben",
+  "hein",
+  "genre",
+]);
+
+const FILLER_PHRASES = [
+  ["du", "coup"],
+  ["en", "fait"],
+];
+
 function isDeepgramSuccessResponse(value: unknown): value is DeepgramResponse {
   return typeof value === "object" && value !== null && "results" in value;
 }
 
-const FILLER_WORDS = new Set(["uh", "um", "mhmm", "mm-mm", "uh-uh", "uh-huh", "nuh-uh", "euh"]);
+function normalizeWord(word: string) {
+  return word
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/^[^a-z0-9-]+|[^a-z0-9-]+$/gu, "");
+}
+
+function getFillerFlags(words: DeepgramWord[]) {
+  const normalizedWords = words.map((word) =>
+    normalizeWord(word.word || word.punctuated_word || ""),
+  );
+  const flags = normalizedWords.map((word) => FILLER_WORDS.has(word));
+
+  for (const phrase of FILLER_PHRASES) {
+    for (let index = 0; index <= normalizedWords.length - phrase.length; index += 1) {
+      const matches = phrase.every(
+        (phraseWord, phraseIndex) => normalizedWords[index + phraseIndex] === phraseWord,
+      );
+
+      if (matches) {
+        for (let phraseIndex = 0; phraseIndex < phrase.length; phraseIndex += 1) {
+          flags[index + phraseIndex] = true;
+        }
+      }
+    }
+  }
+
+  return flags;
+}
 
 function getTone(value: number, thresholds: { goodMax?: number; warnMax?: number; goodMin?: number; warnMin?: number }) {
   if (thresholds.goodMax !== undefined) {
@@ -128,12 +178,11 @@ export async function POST(request: Request) {
 
     const transcript = alternative?.transcript?.trim() || "";
     const words = alternative?.words ?? [];
+    const fillerFlags = getFillerFlags(words);
     const duration = deepgramJson.metadata?.duration ?? 0;
     const wordCount = words.length;
     const wpm = duration > 0 ? Math.round((wordCount / duration) * 60) : 0;
-    const fillerCount = words.filter((word) =>
-      FILLER_WORDS.has((word.word || "").toLowerCase()),
-    ).length;
+    const fillerCount = fillerFlags.filter(Boolean).length;
 
     let longPauseCount = 0;
 
@@ -163,6 +212,15 @@ export async function POST(request: Request) {
     return NextResponse.json({
       sessionId: body.sessionId,
       transcript,
+      transcriptWords: words.map((word, index) => {
+        const rawWord = word.word || "";
+        const displayText = word.punctuated_word || rawWord;
+
+        return {
+          text: displayText,
+          isFiller: fillerFlags[index] ?? false,
+        };
+      }),
       score:
         20 -
         Math.min(6, fillerCount * 0.6) -

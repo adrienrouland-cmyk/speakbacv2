@@ -2,7 +2,39 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+
+declare global {
+  interface Window {
+    SpeechRecognition?: SpeechRecognitionConstructor;
+    webkitSpeechRecognition?: SpeechRecognitionConstructor;
+  }
+}
+
+type SpeechRecognitionConstructor = new () => BrowserSpeechRecognition;
+
+interface BrowserSpeechRecognition extends EventTarget {
+  continuous: boolean;
+  interimResults: boolean;
+  lang: string;
+  onresult: ((event: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((event: { error?: string }) => void) | null;
+  onend: (() => void) | null;
+  start(): void;
+  stop(): void;
+}
+
+type SpeechRecognitionResultLike = {
+  0: {
+    transcript: string;
+  };
+  isFinal: boolean;
+};
+
+type SpeechRecognitionEventLike = {
+  resultIndex: number;
+  results: SpeechRecognitionResultLike[];
+};
 
 type CaptureStatus =
   | "idle"
@@ -30,38 +62,111 @@ type UploadResult = {
   storedAt: string;
 };
 
-type AnalysisStatus = "idle" | "analyzing" | "ready" | "error";
+type ProcessingStage =
+  | "idle"
+  | "uploading"
+  | "transcribing"
+  | "building-feedback"
+  | "done"
+  | "error";
 
 type AnalysisResult = {
   sessionId: string;
   score: number;
   summary: string;
   transcript?: string;
+  transcriptWords?: Array<{
+    text: string;
+    isFiller: boolean;
+  }>;
   metrics: LiveSignal[];
   strengths: string[];
   improvements: string[];
   premium: string[];
 };
 
-function getSupportedMimeType() {
+const LIVE_FILLER_WORDS = new Set([
+  "euh",
+  "bah",
+  "ben",
+  "hein",
+  "genre",
+  "uh",
+  "um",
+]);
+
+const LIVE_FILLER_PHRASES = ["du coup", "en fait"];
+
+function normalizeLiveWord(word: string) {
+  return word
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "")
+    .replace(/^[^a-z0-9-]+|[^a-z0-9-]+$/gu, "");
+}
+
+function countLiveWords(transcript: string) {
+  return transcript
+    .split(/\s+/)
+    .map((word) => normalizeLiveWord(word))
+    .filter(Boolean).length;
+}
+
+function countLiveFillers(transcript: string) {
+  const normalizedTranscript = transcript
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{Diacritic}/gu, "");
+
+  const singleWordCount = normalizedTranscript
+    .split(/\s+/)
+    .map((word) => normalizeLiveWord(word))
+    .filter((word) => LIVE_FILLER_WORDS.has(word)).length;
+
+  const phraseCount = LIVE_FILLER_PHRASES.reduce((total, phrase) => {
+    const matches = normalizedTranscript.match(new RegExp(`\\b${phrase}\\b`, "g"));
+    return total + (matches?.length ?? 0);
+  }, 0);
+
+  return singleWordCount + phraseCount;
+}
+
+function getSupportedMediaRecorderType() {
   if (typeof window === "undefined" || typeof MediaRecorder === "undefined") {
     return "";
   }
 
   const candidates = [
-    "video/webm;codecs=vp9,opus",
-    "video/webm;codecs=vp8,opus",
-    "video/webm",
+    "audio/webm;codecs=opus",
+    "audio/webm",
+    "audio/mp4",
   ];
 
   return candidates.find((type) => MediaRecorder.isTypeSupported(type)) ?? "";
 }
 
+function subscribeToBrowserCapabilityChange(onStoreChange: () => void) {
+  window.addEventListener("focus", onStoreChange);
+
+  return () => {
+    window.removeEventListener("focus", onStoreChange);
+  };
+}
+
+function getSpeechSupportSnapshot() {
+  return Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+}
+
+function getSpeechSupportServerSnapshot() {
+  return false;
+}
+
 export default function CoachPage() {
   const previewRef = useRef<HTMLVideoElement | null>(null);
-  const playbackRef = useRef<HTMLVideoElement | null>(null);
+  const playbackRef = useRef<HTMLAudioElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
+  const recognitionRef = useRef<BrowserSpeechRecognition | null>(null);
   const chunksRef = useRef<Blob[]>([]);
   const timerRef = useRef<number | null>(null);
   const objectUrlRef = useRef<string | null>(null);
@@ -74,16 +179,27 @@ export default function CoachPage() {
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
   const [uploadError, setUploadError] = useState("");
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
-  const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("idle");
   const [analysisError, setAnalysisError] = useState("");
   const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(
     null,
   );
+  const speechSupported = useSyncExternalStore(
+    subscribeToBrowserCapabilityChange,
+    getSpeechSupportSnapshot,
+    getSpeechSupportServerSnapshot,
+  );
+  const [liveTranscript, setLiveTranscript] = useState("");
+  const [liveWordCount, setLiveWordCount] = useState(0);
+  const [liveFillerCount, setLiveFillerCount] = useState(0);
+  const [processingStage, setProcessingStage] = useState<ProcessingStage>("idle");
+  const [processingMessage, setProcessingMessage] = useState("");
+  const [processingProgress, setProcessingProgress] = useState(0);
 
   useEffect(() => {
     return () => {
       stopTimer();
       stopTracks();
+      recognitionRef.current?.stop();
       if (objectUrlRef.current) {
         URL.revokeObjectURL(objectUrlRef.current);
       }
@@ -114,6 +230,70 @@ export default function CoachPage() {
   function stopTracks() {
     streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
+  }
+
+  function stopRecognition() {
+    recognitionRef.current?.stop();
+    recognitionRef.current = null;
+  }
+
+  function setProcessingState(
+    stage: ProcessingStage,
+    progress: number,
+    message: string,
+  ) {
+    setProcessingStage(stage);
+    setProcessingProgress(progress);
+    setProcessingMessage(message);
+  }
+
+  function startRecognition() {
+    const SpeechRecognitionApi =
+      window.SpeechRecognition || window.webkitSpeechRecognition;
+
+    if (!SpeechRecognitionApi) {
+      return;
+    }
+
+    stopRecognition();
+
+    const recognition = new SpeechRecognitionApi();
+    recognition.continuous = true;
+    recognition.interimResults = true;
+    recognition.lang = "fr-FR";
+
+    recognition.onresult = (event) => {
+      let transcript = "";
+
+      for (let index = 0; index < event.results.length; index += 1) {
+        transcript += `${event.results[index][0].transcript} `;
+      }
+
+      const nextTranscript = transcript.trim();
+      setLiveTranscript(nextTranscript);
+      setLiveWordCount(countLiveWords(nextTranscript));
+      setLiveFillerCount(countLiveFillers(nextTranscript));
+    };
+
+    recognition.onerror = () => {
+      stopRecognition();
+    };
+
+    recognition.onend = () => {
+      if (recorderRef.current?.state === "recording") {
+        try {
+          recognition.start();
+        } catch {
+          // Browser restart edge case.
+        }
+      }
+    };
+
+    recognitionRef.current = recognition;
+
+    try {
+      recognition.start();
+    } catch {}
   }
 
   async function setupMedia() {
@@ -155,14 +335,22 @@ export default function CoachPage() {
       return;
     }
 
-    const mimeType = getSupportedMimeType();
+    const mimeType = getSupportedMediaRecorderType();
+    const audioTracks = streamRef.current.getAudioTracks();
+
+    if (audioTracks.length === 0) {
+      setErrorMessage("Aucune piste audio n'est disponible.");
+      setStatus("error");
+      return;
+    }
 
     try {
       chunksRef.current = [];
+      const audioOnlyStream = new MediaStream(audioTracks);
 
       const recorder = mimeType
-        ? new MediaRecorder(streamRef.current, { mimeType })
-        : new MediaRecorder(streamRef.current);
+        ? new MediaRecorder(audioOnlyStream, { mimeType })
+        : new MediaRecorder(audioOnlyStream);
 
       recorderRef.current = recorder;
 
@@ -174,7 +362,7 @@ export default function CoachPage() {
 
       recorder.onstop = () => {
         const blob = new Blob(chunksRef.current, {
-          type: mimeType || "video/webm",
+          type: mimeType || "audio/webm",
         });
 
         if (objectUrlRef.current) {
@@ -188,6 +376,7 @@ export default function CoachPage() {
         setRecordedUrl(url);
         setStatus("recorded");
         stopTimer();
+        void runPostRecordingPipeline(blob);
       };
 
       recorder.start(250);
@@ -196,11 +385,18 @@ export default function CoachPage() {
       setUploadStatus("idle");
       setUploadError("");
       setUploadResult(null);
-      setAnalysisStatus("idle");
       setAnalysisError("");
       setAnalysisResult(null);
+      setLiveTranscript("");
+      setLiveWordCount(0);
+      setLiveFillerCount(0);
+      setProcessingState("idle", 0, "");
       setElapsedSeconds(0);
       setStatus("recording");
+
+      if (speechSupported) {
+        startRecognition();
+      }
 
       timerRef.current = window.setInterval(() => {
         setElapsedSeconds((current) => current + 1);
@@ -217,6 +413,7 @@ export default function CoachPage() {
   }
 
   function stopRecording() {
+    stopRecognition();
     if (recorderRef.current && recorderRef.current.state !== "inactive") {
       recorderRef.current.stop();
     }
@@ -238,72 +435,97 @@ export default function CoachPage() {
     setUploadStatus("idle");
     setUploadError("");
     setUploadResult(null);
-    setAnalysisStatus("idle");
     setAnalysisError("");
     setAnalysisResult(null);
+    setLiveTranscript("");
+    setLiveWordCount(0);
+    setLiveFillerCount(0);
     setStatus(streamRef.current ? "ready" : "idle");
   }
 
-  async function uploadRecording() {
-    if (!recordedBlob) {
-      return;
-    }
-
-    setUploadStatus("uploading");
-    setUploadError("");
-
-    try {
-      const extension = recordedBlob.type.includes("webm") ? "webm" : "bin";
-      const file = new File([recordedBlob], `coach-session.${extension}`, {
-        type: recordedBlob.type || "video/webm",
+  function uploadBlobWithProgress(blob: Blob) {
+    return new Promise<UploadResult>((resolve, reject) => {
+      const extension = blob.type.includes("mp4") ? "m4a" : "webm";
+      const file = new File([blob], `coach-session.${extension}`, {
+        type: blob.type || "audio/webm",
       });
 
       const formData = new FormData();
       formData.append("media", file);
 
-      const response = await fetch("/api/uploads", {
-        method: "POST",
-        body: formData,
-      });
+      const request = new XMLHttpRequest();
+      request.open("POST", "/api/uploads");
+      request.responseType = "json";
 
-      const result = (await response.json()) as UploadResult | { error: string };
+      request.upload.onprogress = (event) => {
+        if (!event.lengthComputable) {
+          return;
+        }
 
-      if (!response.ok || "error" in result) {
-        throw new Error(
-          "error" in result ? result.error : "L'upload a echoue.",
+        const uploadPercent = Math.round((event.loaded / event.total) * 100);
+        const mappedProgress = Math.round(uploadPercent * 0.6);
+        setProcessingState(
+          "uploading",
+          mappedProgress,
+          `Envoi de l'audio... ${uploadPercent}%`,
         );
-      }
+      };
 
-      setUploadResult(result);
-      setUploadStatus("uploaded");
-    } catch (error) {
-      setUploadStatus("error");
-      setUploadError(
-        error instanceof Error ? error.message : "L'upload a echoue.",
-      );
-    }
+      request.onload = () => {
+        const response = request.response as UploadResult | { error?: string } | null;
+
+        if (request.status >= 200 && request.status < 300 && response) {
+          resolve(response as UploadResult);
+          return;
+        }
+
+        reject(
+          new Error(
+            response && "error" in response && response.error
+              ? response.error
+              : "L'upload a echoue.",
+          ),
+        );
+      };
+
+      request.onerror = () => {
+        reject(new Error("Le navigateur n'a pas pu envoyer l'audio."));
+      };
+
+      request.send(formData);
+    });
   }
 
-  async function analyzeRecording() {
-    if (!uploadResult?.sessionId) {
-      return;
-    }
-
-    setAnalysisStatus("analyzing");
-    setAnalysisError("");
-
+  async function runPostRecordingPipeline(blob: Blob) {
     try {
+      setUploadError("");
+      setAnalysisError("");
+      setUploadStatus("uploading");
+      setProcessingState("uploading", 5, "Preparation de l'envoi...");
+
+      const upload = await uploadBlobWithProgress(blob);
+      setUploadResult(upload);
+      setUploadStatus("uploaded");
+
+      setProcessingState("transcribing", 72, "Transcription audio en cours...");
+
       const response = await fetch("/api/analyze", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          sessionId: uploadResult.sessionId,
-          fileName: uploadResult.fileName,
-          mimeType: uploadResult.mimeType,
+          sessionId: upload.sessionId,
+          fileName: upload.fileName,
+          mimeType: upload.mimeType,
         }),
       });
+
+      setProcessingState(
+        "building-feedback",
+        88,
+        "Preparation du retour SpeakBac...",
+      );
 
       const result = (await response.json()) as AnalysisResult | { error: string };
 
@@ -314,12 +536,14 @@ export default function CoachPage() {
       }
 
       setAnalysisResult(result);
-      setAnalysisStatus("ready");
+      setProcessingState("done", 100, "Analyse terminee.");
     } catch (error) {
-      setAnalysisStatus("error");
-      setAnalysisError(
-        error instanceof Error ? error.message : "L'analyse a echoue.",
-      );
+      const message =
+        error instanceof Error ? error.message : "Le traitement a echoue.";
+
+      setUploadStatus("error");
+      setAnalysisError(message);
+      setProcessingState("error", 0, message);
     }
   }
 
@@ -347,8 +571,31 @@ export default function CoachPage() {
       tone: status === "recording" ? "good" : "warn",
     },
     {
+      label: "Debit live",
+      value:
+        liveWordCount > 0 && elapsedSeconds > 0
+          ? `${Math.round((liveWordCount / elapsedSeconds) * 60)} WPM`
+          : speechSupported
+            ? "En attente"
+            : "Non supporte",
+      tone:
+        liveWordCount > 0 && elapsedSeconds > 0
+          ? "good"
+          : "warn",
+    },
+    {
+      label: "Fillers live",
+      value: speechSupported ? `${liveFillerCount}` : "Non supporte",
+      tone:
+        liveFillerCount <= 2
+          ? "good"
+          : liveFillerCount <= 5
+            ? "warn"
+            : "bad",
+    },
+    {
       label: "Sortie",
-      value: recordedBlob ? `${Math.round(recordedBlob.size / 1024)} KB` : "Aucune",
+      value: recordedBlob ? `${Math.round(recordedBlob.size / 1024)} KB audio` : "Aucune",
       tone: recordedBlob ? "good" : "warn",
     },
     {
@@ -392,8 +639,8 @@ export default function CoachPage() {
           <p className="eyebrow">Mode entrainement</p>
           <h1>Session Grand Oral</h1>
           <p className="coach-subtitle">
-            Enregistre un passage, regarde le rendu, puis envoie-le au serveur
-            pour preparer l&apos;analyse.
+            Active la camera et le micro, enregistre un passage, puis l&apos;audio
+            est envoye automatiquement pour lancer la transcription.
           </p>
         </div>
         <Link className="button button-secondary" href="/">
@@ -432,9 +679,39 @@ export default function CoachPage() {
                 </div>
               )}
 
+              {processingStage !== "idle" &&
+              processingStage !== "done" &&
+              processingStage !== "error" ? (
+                <div className="analysis-overlay">
+                  <div className="analysis-spinner" aria-hidden="true" />
+                  <Image
+                    src="/mascots/hibou.png"
+                    alt="Mascotte hibou SpeakBac"
+                    width={120}
+                    height={120}
+                    className="analysis-owl"
+                  />
+                  <div className="mascot-bubble analysis-bubble">
+                    <span className="mascot-face" aria-hidden="true">
+                      :)
+                    </span>
+                    <p>{processingMessage || "Ton Grand Oral est en train d'etre analyse."}</p>
+                  </div>
+                  <div className="analysis-progress-card">
+                    <span className="mono-text">{processingProgress}%</span>
+                    <div className="analysis-progress-track">
+                      <div
+                        className="analysis-progress-fill"
+                        style={{ width: `${processingProgress}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+
               <div className="stage-overlay">
                 <span className={`record-pill ${status === "recording" ? "is-live" : ""}`}>
-              {status === "recording" ? "REC" : "PRET"}
+                  {status === "recording" ? "REC" : "PRET"}
                 </span>
                 <span className="mono-text">
                   {String(Math.floor(elapsedSeconds / 60)).padStart(2, "0")}:
@@ -446,7 +723,7 @@ export default function CoachPage() {
 
           <div className="coach-actions">
             <button className="button button-secondary" type="button" onClick={() => void setupMedia()}>
-              Tester camera et micro
+              Activer camera et micro
             </button>
 
             {status !== "recording" ? (
@@ -463,27 +740,6 @@ export default function CoachPage() {
               Reinitialiser
             </button>
 
-            <button
-              className="button button-secondary"
-              type="button"
-              onClick={() => void uploadRecording()}
-              disabled={!recordedBlob || uploadStatus === "uploading"}
-            >
-              {uploadStatus === "uploading"
-                ? "Upload en cours..."
-                : "Envoyer au serveur local"}
-            </button>
-
-            <button
-              className="button button-secondary"
-              type="button"
-              onClick={() => void analyzeRecording()}
-              disabled={!uploadResult || analysisStatus === "analyzing"}
-            >
-              {analysisStatus === "analyzing"
-                ? "Analyse en cours..."
-                : "Lancer l'analyse mockee"}
-            </button>
           </div>
 
           {errorMessage ? <p className="inline-error">{errorMessage}</p> : null}
@@ -494,18 +750,18 @@ export default function CoachPage() {
             <div className="panel">
               <div className="panel-header">
                 <h2>Lecture locale</h2>
-                <span className="mono-text">video/webm</span>
+                <span className="mono-text">audio</span>
               </div>
-              <video ref={playbackRef} controls playsInline className="playback-video" />
+              <audio ref={playbackRef} controls className="playback-audio" />
             </div>
           ) : null}
 
           {uploadResult ? (
             <div className="panel">
-              <div className="panel-header">
-                <h2>Upload serveur</h2>
-                <span className="mono-text">ok</span>
-              </div>
+            <div className="panel-header">
+              <h2>Upload serveur</h2>
+              <span className="mono-text">ok</span>
+            </div>
               <div className="upload-summary">
                 <p>
                   <strong>Session:</strong> {uploadResult.sessionId}
@@ -548,6 +804,21 @@ export default function CoachPage() {
               {analysisResult?.summary ??
                 "Une fois l'analyse lancee, cette zone affichera un retour synthetique sur ton passage."}
             </p>
+            {processingMessage ? (
+              <p className="live-transcript-preview">
+                <strong>Etat:</strong> {processingMessage}
+              </p>
+            ) : null}
+            {speechSupported && liveTranscript ? (
+              <p className="live-transcript-preview">
+                <strong>Transcript live:</strong> {liveTranscript}
+              </p>
+            ) : null}
+            {!speechSupported ? (
+              <p className="live-transcript-preview">
+                <strong>Live navigateur:</strong> indisponible sur ce navigateur.
+              </p>
+            ) : null}
           </div>
 
           <div className="panel">
@@ -616,7 +887,20 @@ export default function CoachPage() {
             <h2>Transcript Deepgram</h2>
             <span className="mono-text">stt</span>
           </div>
-          <p className="analysis-summary">{analysisResult.transcript}</p>
+          <div className="transcript-box">
+            {analysisResult.transcriptWords?.length
+              ? analysisResult.transcriptWords.map((token, index) => (
+                  <span
+                    key={`${token.text}-${index}`}
+                    className={token.isFiller ? "transcript-token transcript-filler" : "transcript-token"}
+                  >
+                    {token.text}{" "}
+                  </span>
+                ))
+              : (
+                <p className="analysis-summary">{analysisResult.transcript}</p>
+              )}
+          </div>
         </section>
       ) : null}
     </main>

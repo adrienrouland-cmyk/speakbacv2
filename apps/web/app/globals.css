@@ -579,6 +579,68 @@ button:disabled {
   min-height: 500px;
 }
 
+.analysis-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 18px;
+  background: rgba(247, 250, 255, 0.72);
+  backdrop-filter: blur(6px);
+}
+
+.analysis-spinner {
+  width: 92px;
+  height: 92px;
+  border-radius: 999px;
+  border: 7px solid rgba(127, 168, 212, 0.2);
+  border-top-color: rgba(39, 79, 133, 0.82);
+  animation: spin 1s linear infinite;
+}
+
+.analysis-owl {
+  position: absolute;
+  width: 110px;
+  height: auto;
+  object-fit: contain;
+  filter: drop-shadow(0 12px 18px rgba(60, 84, 125, 0.10));
+}
+
+.analysis-bubble {
+  position: relative;
+  top: auto;
+  left: auto;
+  max-width: 280px;
+}
+
+.analysis-progress-card {
+  width: min(280px, calc(100% - 48px));
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(63, 82, 110, 0.08);
+  box-shadow: 0 14px 30px rgba(113, 128, 150, 0.12);
+}
+
+.analysis-progress-track {
+  margin-top: 10px;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  background: rgba(127, 168, 212, 0.16);
+  overflow: hidden;
+}
+
+.analysis-progress-fill {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #7fa8d4 0%, #274f85 100%);
+  transition: width 220ms ease;
+}
+
 .coach-sidebar {
   position: sticky;
   top: 18px;
@@ -614,10 +676,15 @@ button:disabled {
   background: linear-gradient(135deg, rgba(255, 143, 102, 0.12), rgba(255, 255, 255, 0.92));
 }
 
-.playback-video {
+.playback-video,
+.playback-audio {
   margin-top: 16px;
   border-radius: 20px;
   overflow: hidden;
+  width: 100%;
+}
+
+.playback-video {
   min-height: 220px;
   background: #0f0b09;
 }
@@ -634,6 +701,12 @@ button:disabled {
 .analysis-summary {
   font-size: 0.94rem;
   line-height: 1.6;
+}
+
+.live-transcript-preview {
+  margin-top: 14px;
+  font-size: 0.9rem;
+  color: var(--muted);
 }
 
 .feedback-list li {
@@ -688,6 +761,25 @@ button:disabled {
   margin-top: 18px;
 }
 
+.transcript-box {
+  margin-top: 16px;
+  padding: 18px;
+  border-radius: 20px;
+  background: rgba(249, 251, 255, 0.92);
+  border: 1px solid var(--line);
+  line-height: 1.9;
+}
+
+.transcript-token {
+  font-size: 0.98rem;
+  color: var(--text);
+}
+
+.transcript-filler {
+  color: var(--bad);
+  font-weight: 700;
+}
+
 .analysis-score-card {
   border: 1px solid var(--line);
   background: var(--surface);
@@ -700,6 +792,16 @@ button:disabled {
   display: block;
   margin-top: 8px;
   font-size: 1.4rem;
+}
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .feedback-list {
