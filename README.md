@@ -2,6 +2,22 @@
 
 SpeakBac aide les lyceens a preparer le Grand Oral du bac avec une analyse IA de leurs entrainements audio et video.
 
+## Tester En Local
+
+1. Installer les dependances a la racine du repo:
+   `npm install`
+2. Lancer l'application web:
+   `npm run dev:web`
+3. Ouvrir l'application:
+   `http://localhost:3000`
+4. Tester la capture:
+   - ouvrir `/coach`
+   - autoriser camera + micro
+   - enregistrer un passage
+   - envoyer le fichier au serveur local
+
+Le media envoye est stocke localement dans `apps/web/uploads/coach-sessions/`.
+
 ## Vision
 
 Offrir un coach d'eloquence simple, rapide et rassurant, specialise sur les presentations orales des lyceens.
@@ -44,4 +60,4 @@ Offrir un coach d'eloquence simple, rapide et rassurant, specialise sur les pres
 
 ## Etat du projet
 
-Le repo est en phase de cadrage. La prochaine etape est de valider les specs MVP puis de lancer le squelette front-end et back-end.
+Le repo contient maintenant une premiere base front-end, une capture camera/micro locale, un upload serveur local, et une route d'analyse mockee pour commencer a brancher le vrai pipeline produit.

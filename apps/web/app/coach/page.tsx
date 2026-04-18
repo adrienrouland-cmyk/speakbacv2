@@ -30,17 +30,17 @@ type UploadResult = {
   storedAt: string;
 };
 
-const strengths = [
-  "Voix plutot claire",
-  "Structure globale lisible",
-  "Bonne tenue au debut de la prise de parole",
-];
+type AnalysisStatus = "idle" | "analyzing" | "ready" | "error";
 
-const improvements = [
-  "Recentrer le regard plus souvent",
-  "Ralentir sur les phrases importantes",
-  "Remplacer les fillers par de courtes pauses",
-];
+type AnalysisResult = {
+  sessionId: string;
+  score: number;
+  summary: string;
+  metrics: LiveSignal[];
+  strengths: string[];
+  improvements: string[];
+  premium: string[];
+};
 
 function getSupportedMimeType() {
   if (typeof window === "undefined" || typeof MediaRecorder === "undefined") {
@@ -73,6 +73,11 @@ export default function CoachPage() {
   const [uploadStatus, setUploadStatus] = useState<UploadStatus>("idle");
   const [uploadError, setUploadError] = useState("");
   const [uploadResult, setUploadResult] = useState<UploadResult | null>(null);
+  const [analysisStatus, setAnalysisStatus] = useState<AnalysisStatus>("idle");
+  const [analysisError, setAnalysisError] = useState("");
+  const [analysisResult, setAnalysisResult] = useState<AnalysisResult | null>(
+    null,
+  );
 
   useEffect(() => {
     return () => {
@@ -190,6 +195,9 @@ export default function CoachPage() {
       setUploadStatus("idle");
       setUploadError("");
       setUploadResult(null);
+      setAnalysisStatus("idle");
+      setAnalysisError("");
+      setAnalysisResult(null);
       setElapsedSeconds(0);
       setStatus("recording");
 
@@ -229,6 +237,9 @@ export default function CoachPage() {
     setUploadStatus("idle");
     setUploadError("");
     setUploadResult(null);
+    setAnalysisStatus("idle");
+    setAnalysisError("");
+    setAnalysisResult(null);
     setStatus(streamRef.current ? "ready" : "idle");
   }
 
@@ -268,6 +279,43 @@ export default function CoachPage() {
       setUploadStatus("error");
       setUploadError(
         error instanceof Error ? error.message : "L'upload a echoue.",
+      );
+    }
+  }
+
+  async function analyzeRecording() {
+    if (!uploadResult?.sessionId) {
+      return;
+    }
+
+    setAnalysisStatus("analyzing");
+    setAnalysisError("");
+
+    try {
+      const response = await fetch("/api/analyze", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          sessionId: uploadResult.sessionId,
+        }),
+      });
+
+      const result = (await response.json()) as AnalysisResult | { error: string };
+
+      if (!response.ok || "error" in result) {
+        throw new Error(
+          "error" in result ? result.error : "L'analyse a echoue.",
+        );
+      }
+
+      setAnalysisResult(result);
+      setAnalysisStatus("ready");
+    } catch (error) {
+      setAnalysisStatus("error");
+      setAnalysisError(
+        error instanceof Error ? error.message : "L'analyse a echoue.",
       );
     }
   }
@@ -318,6 +366,8 @@ export default function CoachPage() {
             : "warn",
     },
   ];
+
+  const displayedSignals = analysisResult?.metrics ?? liveSignals;
 
   const statusLabel =
     status === "idle"
@@ -420,10 +470,22 @@ export default function CoachPage() {
                 ? "Upload en cours..."
                 : "Envoyer au serveur local"}
             </button>
+
+            <button
+              className="button button-secondary"
+              type="button"
+              onClick={() => void analyzeRecording()}
+              disabled={!uploadResult || analysisStatus === "analyzing"}
+            >
+              {analysisStatus === "analyzing"
+                ? "Analyse en cours..."
+                : "Lancer l'analyse mockee"}
+            </button>
           </div>
 
           {errorMessage ? <p className="inline-error">{errorMessage}</p> : null}
           {uploadError ? <p className="inline-error">{uploadError}</p> : null}
+          {analysisError ? <p className="inline-error">{analysisError}</p> : null}
 
           {recordedUrl ? (
             <div className="panel">
@@ -466,7 +528,7 @@ export default function CoachPage() {
               <span className="mono-text">{statusLabel}</span>
             </div>
             <div className="live-list">
-              {liveSignals.map((signal) => (
+              {displayedSignals.map((signal) => (
                 <div className={`live-item tone-${signal.tone}`} key={signal.label}>
                   <span>{signal.label}</span>
                   <strong>{signal.value}</strong>
@@ -477,14 +539,12 @@ export default function CoachPage() {
 
           <div className="panel">
             <div className="panel-header">
-              <h2>Retour attendu</h2>
+              <h2>Resume</h2>
             </div>
-            <ul className="feedback-list">
-              <li>Si ton rythme reste stable</li>
-              <li>Si ton regard se decale trop</li>
-              <li>Si tu acceleres sous stress</li>
-              <li>Si ton passage est plus net</li>
-            </ul>
+            <p className="analysis-summary">
+              {analysisResult?.summary ??
+                "Une fois l'analyse lancee, cette zone affichera un retour synthetique sur ton passage."}
+            </p>
           </div>
 
           <div className="panel">
@@ -492,9 +552,9 @@ export default function CoachPage() {
               <h2>Ce qui arrive ensuite</h2>
             </div>
             <ul className="feedback-list">
-              <li>Declencher la transcription STT</li>
-              <li>Afficher une analyse lisible a partir d&apos;un JSON</li>
-              <li>Rattacher chaque upload a une session d&apos;analyse</li>
+              <li>Remplacer ce mock par une vraie transcription STT</li>
+              <li>Extraire des metrics audio et video reelles</li>
+              <li>Stocker le resultat d&apos;analyse en base</li>
             </ul>
           </div>
         </aside>
@@ -506,7 +566,11 @@ export default function CoachPage() {
             <h2>Points qui rassurent</h2>
           </div>
           <ul className="feedback-list">
-            {strengths.map((item) => (
+            {(analysisResult?.strengths ?? [
+              "Voix plutot claire",
+              "Structure globale lisible",
+              "Bonne tenue au debut de la prise de parole",
+            ]).map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
@@ -518,12 +582,30 @@ export default function CoachPage() {
             <span className="premium-badge">Premium</span>
           </div>
           <ul className="feedback-list">
-            {improvements.map((item) => (
+            {(analysisResult?.premium ??
+              analysisResult?.improvements ?? [
+                "Recentrer le regard plus souvent",
+                "Ralentir sur les phrases importantes",
+                "Remplacer les fillers par de courtes pauses",
+              ]).map((item) => (
               <li key={item}>{item}</li>
             ))}
           </ul>
         </div>
       </section>
+
+      {analysisResult ? (
+        <section className="analysis-strip">
+          <div className="analysis-score-card">
+            <span className="score-label">Score mocke</span>
+            <strong>{analysisResult.score.toFixed(1)} / 20</strong>
+          </div>
+          <div className="analysis-score-card">
+            <span className="score-label">Session</span>
+            <strong>{analysisResult.sessionId.slice(0, 8)}</strong>
+          </div>
+        </section>
+      ) : null}
     </main>
   );
 }
