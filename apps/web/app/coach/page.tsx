@@ -74,6 +74,7 @@ type AnalysisResult = {
   sessionId: string;
   score: number;
   summary: string;
+  contextSummary?: string;
   transcript?: string;
   transcriptWords?: Array<{
     text: string;
@@ -84,6 +85,21 @@ type AnalysisResult = {
   improvements: string[];
   premium: string[];
 };
+
+type CoachContext = {
+  track: string;
+  specialtyOne: string;
+  specialtyTwo: string;
+  questionOne: string;
+  questionTwo: string;
+  selectedQuestion: string;
+  answerAngle: string;
+};
+
+const TRACK_OPTIONS = [
+  "Voie generale",
+  "Voie technologique",
+];
 
 const LIVE_FILLER_WORDS = new Set([
   "euh",
@@ -97,6 +113,12 @@ const LIVE_FILLER_WORDS = new Set([
 
 const LIVE_FILLER_PHRASES = ["du coup", "en fait"];
 
+const LIVE_FILLER_REGEXES = [
+  /^e+h+$/u,
+  /^e*u+h+$/u,
+  /^h+e*u+h*$/u,
+];
+
 function normalizeLiveWord(word: string) {
   return word
     .toLowerCase()
@@ -105,11 +127,13 @@ function normalizeLiveWord(word: string) {
     .replace(/^[^a-z0-9-]+|[^a-z0-9-]+$/gu, "");
 }
 
-function countLiveWords(transcript: string) {
-  return transcript
-    .split(/\s+/)
-    .map((word) => normalizeLiveWord(word))
-    .filter(Boolean).length;
+function isLiveSingleWordFiller(word: string) {
+  const normalized = normalizeLiveWord(word);
+
+  return (
+    LIVE_FILLER_WORDS.has(normalized) ||
+    LIVE_FILLER_REGEXES.some((pattern) => pattern.test(normalized))
+  );
 }
 
 function countLiveFillers(transcript: string) {
@@ -121,7 +145,7 @@ function countLiveFillers(transcript: string) {
   const singleWordCount = normalizedTranscript
     .split(/\s+/)
     .map((word) => normalizeLiveWord(word))
-    .filter((word) => LIVE_FILLER_WORDS.has(word)).length;
+    .filter((word) => isLiveSingleWordFiller(word)).length;
 
   const phraseCount = LIVE_FILLER_PHRASES.reduce((total, phrase) => {
     const matches = normalizedTranscript.match(new RegExp(`\\b${phrase}\\b`, "g"));
@@ -189,11 +213,19 @@ export default function CoachPage() {
     getSpeechSupportServerSnapshot,
   );
   const [liveTranscript, setLiveTranscript] = useState("");
-  const [liveWordCount, setLiveWordCount] = useState(0);
   const [liveFillerCount, setLiveFillerCount] = useState(0);
   const [processingStage, setProcessingStage] = useState<ProcessingStage>("idle");
   const [processingMessage, setProcessingMessage] = useState("");
   const [processingProgress, setProcessingProgress] = useState(0);
+  const [coachContext, setCoachContext] = useState<CoachContext>({
+    track: "Voie generale",
+    specialtyOne: "",
+    specialtyTwo: "",
+    questionOne: "",
+    questionTwo: "",
+    selectedQuestion: "",
+    answerAngle: "",
+  });
 
   useEffect(() => {
     return () => {
@@ -271,7 +303,6 @@ export default function CoachPage() {
 
       const nextTranscript = transcript.trim();
       setLiveTranscript(nextTranscript);
-      setLiveWordCount(countLiveWords(nextTranscript));
       setLiveFillerCount(countLiveFillers(nextTranscript));
     };
 
@@ -329,7 +360,32 @@ export default function CoachPage() {
     }
   }
 
+  function updateCoachContext<Key extends keyof CoachContext>(
+    key: Key,
+    value: CoachContext[Key],
+  ) {
+    setCoachContext((current) => ({
+      ...current,
+      [key]: value,
+    }));
+  }
+
+  const isContextReady =
+    coachContext.track.trim().length > 0 &&
+    coachContext.specialtyOne.trim().length > 0 &&
+    coachContext.specialtyTwo.trim().length > 0 &&
+    coachContext.questionOne.trim().length > 0 &&
+    coachContext.questionTwo.trim().length > 0 &&
+    coachContext.selectedQuestion.trim().length > 0;
+
   function startRecording() {
+    if (!isContextReady) {
+      setErrorMessage(
+        "Renseigne d'abord ta voie, tes specialites et tes deux questions pour contextualiser la session.",
+      );
+      return;
+    }
+
     if (!streamRef.current) {
       void setupMedia();
       return;
@@ -388,7 +444,6 @@ export default function CoachPage() {
       setAnalysisError("");
       setAnalysisResult(null);
       setLiveTranscript("");
-      setLiveWordCount(0);
       setLiveFillerCount(0);
       setProcessingState("idle", 0, "");
       setElapsedSeconds(0);
@@ -438,7 +493,6 @@ export default function CoachPage() {
     setAnalysisError("");
     setAnalysisResult(null);
     setLiveTranscript("");
-    setLiveWordCount(0);
     setLiveFillerCount(0);
     setStatus(streamRef.current ? "ready" : "idle");
   }
@@ -518,6 +572,7 @@ export default function CoachPage() {
           sessionId: upload.sessionId,
           fileName: upload.fileName,
           mimeType: upload.mimeType,
+          context: coachContext,
         }),
       });
 
@@ -569,19 +624,6 @@ export default function CoachPage() {
       label: "Timer",
       value: `${elapsedSeconds}s`,
       tone: status === "recording" ? "good" : "warn",
-    },
-    {
-      label: "Debit live",
-      value:
-        liveWordCount > 0 && elapsedSeconds > 0
-          ? `${Math.round((liveWordCount / elapsedSeconds) * 60)} WPM`
-          : speechSupported
-            ? "En attente"
-            : "Non supporte",
-      tone:
-        liveWordCount > 0 && elapsedSeconds > 0
-          ? "good"
-          : "warn",
     },
     {
       label: "Fillers live",
@@ -646,6 +688,101 @@ export default function CoachPage() {
         <Link className="button button-secondary" href="/">
           Retour a l&apos;accueil
         </Link>
+      </section>
+
+      <section className="panel coach-brief-panel">
+        <div className="panel-header">
+          <h2>Contexte de passage</h2>
+          <span className="mono-text">{isContextReady ? "pret" : "a completer"}</span>
+        </div>
+        <p className="analysis-summary">
+          Ce formulaire sert a contextualiser la simulation. Plus tard, SpeakBac s&apos;en servira
+          pour verifier la pertinence du fond, generer des questions de jury coherentes et juger si
+          ta reponse colle vraiment a la question annoncee.
+        </p>
+        <div className="coach-form-grid">
+          <label className="coach-field">
+            <span className="coach-field-label">Voie</span>
+            <select
+              value={coachContext.track}
+              onChange={(event) => updateCoachContext("track", event.target.value)}
+            >
+              {TRACK_OPTIONS.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <label className="coach-field">
+            <span className="coach-field-label">
+              {coachContext.track === "Voie technologique"
+                ? "Specialite ou serie d'appui 1"
+                : "Specialite 1"}
+            </span>
+            <input
+              type="text"
+              placeholder="Ex: HGGSP"
+              value={coachContext.specialtyOne}
+              onChange={(event) => updateCoachContext("specialtyOne", event.target.value)}
+            />
+          </label>
+
+          <label className="coach-field">
+            <span className="coach-field-label">
+              {coachContext.track === "Voie technologique"
+                ? "Specialite ou serie d'appui 2"
+                : "Specialite 2"}
+            </span>
+            <input
+              type="text"
+              placeholder="Ex: SES"
+              value={coachContext.specialtyTwo}
+              onChange={(event) => updateCoachContext("specialtyTwo", event.target.value)}
+            />
+          </label>
+
+          <label className="coach-field coach-field-wide">
+            <span className="coach-field-label">Question 1 preparee</span>
+            <textarea
+              rows={3}
+              placeholder="Ex: En quoi les reseaux sociaux transforment-ils la participation politique ?"
+              value={coachContext.questionOne}
+              onChange={(event) => updateCoachContext("questionOne", event.target.value)}
+            />
+          </label>
+
+          <label className="coach-field coach-field-wide">
+            <span className="coach-field-label">Question 2 preparee</span>
+            <textarea
+              rows={3}
+              placeholder="Ex: Comment les mathematiques aident-elles a mieux comprendre le hasard ?"
+              value={coachContext.questionTwo}
+              onChange={(event) => updateCoachContext("questionTwo", event.target.value)}
+            />
+          </label>
+
+          <label className="coach-field coach-field-wide">
+            <span className="coach-field-label">Question choisie pour cette simulation</span>
+            <textarea
+              rows={2}
+              placeholder="Recopie ici la question que tu vas traiter maintenant."
+              value={coachContext.selectedQuestion}
+              onChange={(event) => updateCoachContext("selectedQuestion", event.target.value)}
+            />
+          </label>
+
+          <label className="coach-field coach-field-wide">
+            <span className="coach-field-label">Angle de reponse ou plan rapide</span>
+            <textarea
+              rows={3}
+              placeholder="Optionnel: ton angle, ton plan en 2 ou 3 parties, ou la these que tu veux defendre."
+              value={coachContext.answerAngle}
+              onChange={(event) => updateCoachContext("answerAngle", event.target.value)}
+            />
+          </label>
+        </div>
       </section>
 
       <section className="coach-layout">
@@ -727,7 +864,12 @@ export default function CoachPage() {
             </button>
 
             {status !== "recording" ? (
-              <button className="button button-primary" type="button" onClick={startRecording}>
+              <button
+                className="button button-primary"
+                type="button"
+                onClick={startRecording}
+                disabled={!isContextReady}
+              >
                 Demarrer l&apos;enregistrement
               </button>
             ) : (
@@ -804,6 +946,11 @@ export default function CoachPage() {
               {analysisResult?.summary ??
                 "Une fois l'analyse lancee, cette zone affichera un retour synthetique sur ton passage."}
             </p>
+            {analysisResult?.contextSummary ? (
+              <p className="live-transcript-preview">
+                <strong>Contexte:</strong> {analysisResult.contextSummary}
+              </p>
+            ) : null}
             {processingMessage ? (
               <p className="live-transcript-preview">
                 <strong>Etat:</strong> {processingMessage}

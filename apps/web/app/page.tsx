@@ -18,9 +18,9 @@ export default function Home() {
             <Link className="button button-primary" href="/coach">
               Essayer une session
             </Link>
-            <a className="button button-secondary" href="#how-it-works">
-              Comprendre comment ca marche
-            </a>
+            <Link className="button button-secondary" href="/grand-oral">
+              Comprendre l&apos;epreuve
+            </Link>
           </div>
           <ul className="hero-points">
             <li>Des retours clairs en moins de 3 minutes</li>
@@ -75,6 +75,25 @@ export default function Home() {
                 <strong>A surveiller</strong>
               </div>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <section className="section-grid">
+        <div className="section-heading">
+          <p className="eyebrow">Grand Oral</p>
+          <h2>Un guide clair pour comprendre l&apos;epreuve sans te disperser.</h2>
+        </div>
+        <div className="panel guide-preview">
+          <p>
+            Calendrier 2026, attentes du jury, structure de l&apos;oral, erreurs a
+            eviter et angles utiles par specialite: tout est centralise dans
+            une page pensee pour un lyceen.
+          </p>
+          <div className="hero-actions">
+            <Link className="button button-primary" href="/grand-oral">
+              Ouvrir le guide
+            </Link>
           </div>
         </div>
       </section>

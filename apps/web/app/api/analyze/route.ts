@@ -7,6 +7,15 @@ type AnalyzeRequestBody = {
   sessionId?: string;
   fileName?: string;
   mimeType?: string;
+  context?: {
+    track?: string;
+    specialtyOne?: string;
+    specialtyTwo?: string;
+    questionOne?: string;
+    questionTwo?: string;
+    selectedQuestion?: string;
+    answerAngle?: string;
+  };
 };
 
 type DeepgramWord = {
@@ -32,6 +41,11 @@ type DeepgramResponse = {
   };
 };
 
+type TranscriptToken = {
+  text: string;
+  isFiller: boolean;
+};
+
 const FILLER_WORDS = new Set([
   "uh",
   "um",
@@ -50,6 +64,20 @@ const FILLER_WORDS = new Set([
 const FILLER_PHRASES = [
   ["du", "coup"],
   ["en", "fait"],
+];
+
+const DEEPGRAM_FILLER_KEYWORDS = [
+  "euh:2.5",
+  "bah:1.5",
+  "ben:1.5",
+  "hein:1.5",
+  "genre:1.5",
+];
+
+const FILLER_REGEXES = [
+  /^e+h+$/u,
+  /^e*u+h+$/u,
+  /^h+e*u+h*$/u,
 ];
 
 function isDeepgramSuccessResponse(value: unknown): value is DeepgramResponse {
@@ -85,6 +113,41 @@ function getFillerFlags(words: DeepgramWord[]) {
   }
 
   return flags;
+}
+
+function isSingleWordFiller(word: string) {
+  const normalized = normalizeWord(word);
+
+  return (
+    FILLER_WORDS.has(normalized) ||
+    FILLER_REGEXES.some((pattern) => pattern.test(normalized))
+  );
+}
+
+function buildTranscriptTokens(transcript: string): TranscriptToken[] {
+  const rawTokens = transcript.match(/\S+\s*/g) ?? [];
+  const normalizedTokens = rawTokens.map((token) => normalizeWord(token));
+  const tokens: TranscriptToken[] = rawTokens.map((token) => ({
+    text: token,
+    isFiller: isSingleWordFiller(token),
+  }));
+
+  for (const phrase of FILLER_PHRASES) {
+    for (let index = 0; index <= normalizedTokens.length - phrase.length; index += 1) {
+      const matches = phrase.every(
+        (phraseWord, phraseIndex) =>
+          normalizedTokens[index + phraseIndex] === phraseWord,
+      );
+
+      if (matches) {
+        for (let phraseIndex = 0; phraseIndex < phrase.length; phraseIndex += 1) {
+          tokens[index + phraseIndex].isFiller = true;
+        }
+      }
+    }
+  }
+
+  return tokens;
 }
 
 function getTone(value: number, thresholds: { goodMax?: number; warnMax?: number; goodMin?: number; warnMin?: number }) {
@@ -136,13 +199,16 @@ export async function POST(request: Request) {
     const mediaBuffer = await readFile(filePath);
     const deepgramUrl = new URL("https://api.deepgram.com/v1/listen");
 
-    deepgramUrl.searchParams.set("model", "nova-3");
+    deepgramUrl.searchParams.set("model", "nova-2");
     deepgramUrl.searchParams.set("language", "fr");
     deepgramUrl.searchParams.set("smart_format", "true");
     deepgramUrl.searchParams.set("punctuate", "true");
     deepgramUrl.searchParams.set("paragraphs", "true");
     deepgramUrl.searchParams.set("utterances", "true");
     deepgramUrl.searchParams.set("filler_words", "true");
+    for (const keyword of DEEPGRAM_FILLER_KEYWORDS) {
+      deepgramUrl.searchParams.append("keywords", keyword);
+    }
 
     const deepgramResponse = await fetch(deepgramUrl, {
       method: "POST",
@@ -179,10 +245,14 @@ export async function POST(request: Request) {
     const transcript = alternative?.transcript?.trim() || "";
     const words = alternative?.words ?? [];
     const fillerFlags = getFillerFlags(words);
+    const transcriptTokens = buildTranscriptTokens(transcript);
     const duration = deepgramJson.metadata?.duration ?? 0;
     const wordCount = words.length;
     const wpm = duration > 0 ? Math.round((wordCount / duration) * 60) : 0;
-    const fillerCount = fillerFlags.filter(Boolean).length;
+    const fillerCount = Math.max(
+      fillerFlags.filter(Boolean).length,
+      transcriptTokens.filter((token) => token.isFiller).length,
+    );
 
     let longPauseCount = 0;
 
@@ -201,7 +271,7 @@ export async function POST(request: Request) {
 
     const summaryParts = [
       transcript
-        ? "La transcription a bien ete recuperée."
+        ? "La transcription a bien ete recuperee."
         : "La transcription est vide ou trop courte.",
       fillerCount > 0
         ? `${fillerCount} filler${fillerCount > 1 ? "s" : ""} detecte${fillerCount > 1 ? "s" : ""}.`
@@ -209,18 +279,32 @@ export async function POST(request: Request) {
       wpm > 0 ? `Debit estime a ${wpm} mots par minute.` : "Debit non calcule.",
     ];
 
+    const contextSummaryParts = [
+      body.context?.track,
+      body.context?.specialtyOne,
+      body.context?.specialtyTwo,
+    ].filter(Boolean);
+
+    const contextSummary = body.context?.selectedQuestion
+      ? `${contextSummaryParts.join(" | ")}${contextSummaryParts.length ? " | " : ""}Question traitee: ${body.context.selectedQuestion}`
+      : contextSummaryParts.join(" | ");
+
     return NextResponse.json({
       sessionId: body.sessionId,
+      contextSummary,
       transcript,
-      transcriptWords: words.map((word, index) => {
-        const rawWord = word.word || "";
-        const displayText = word.punctuated_word || rawWord;
+      transcriptWords:
+        transcriptTokens.length > 0
+          ? transcriptTokens
+          : words.map((word, index) => {
+              const rawWord = word.word || "";
+              const displayText = word.punctuated_word || rawWord;
 
-        return {
-          text: displayText,
-          isFiller: fillerFlags[index] ?? false,
-        };
-      }),
+              return {
+                text: `${displayText} `,
+                isFiller: fillerFlags[index] ?? false,
+              };
+            }),
       score:
         20 -
         Math.min(6, fillerCount * 0.6) -
